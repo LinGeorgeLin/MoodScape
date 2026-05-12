@@ -11,24 +11,42 @@ interface Message {
   id: number;
   role: "ai" | "user";
   content: string;
-  hasMedia?: boolean;
+  createdAt: number;
 }
 
+const now = Date.now();
+
 const INITIAL_MESSAGES: Message[] = [
-  { id: 1, role: "ai", content: "Hello, what's your name?" },
-  { id: 2, role: "user", content: "My name is George" },
+  { id: 1, role: "ai", content: "Hello, what's your name?", createdAt: now - 120000 },
+  { id: 2, role: "user", content: "My name is George", createdAt: now - 60000 },
 ];
 
+const formatTime = (value: number) =>
+  new Date(value).toLocaleTimeString("zh-TW", {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+
 export default function Home() {
-  const allowGuest = true;
+  const allowGuest = false;
+  const envSupabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL ?? "";
+  const envSupabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ?? "";
   const [messages, setMessages] = useState<Message[]>(INITIAL_MESSAGES);
   const [input, setInput] = useState("");
   const [isTyping, setIsTyping] = useState(false);
+  const [isClient, setIsClient] = useState(false);
   const [session, setSession] = useState<Session | null>(null);
   const [authReady, setAuthReady] = useState(false);
+  const [isVerified, setIsVerified] = useState(false);
+  const [verifyChecked, setVerifyChecked] = useState(false);
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
   const chatRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const nextId = useRef(3);
+
+  useEffect(() => {
+    setIsClient(true);
+  }, []);
 
   useEffect(() => {
     if (chatRef.current) {
@@ -42,17 +60,31 @@ export default function Home() {
       return;
     }
 
+    const sb = supabase;
+
     let mounted = true;
 
-    supabase.auth.getSession().then(({ data }) => {
+    sb.auth.getSession().then(({ data }) => {
       if (mounted) {
         setSession(data.session ?? null);
         setAuthReady(true);
       }
     });
 
-    const { data } = supabase.auth.onAuthStateChange((_event, currentSession) => {
+    const { data } = sb.auth.onAuthStateChange(async (_event, currentSession) => {
       setSession(currentSession);
+      if (currentSession) {
+        const { data: profile } = await sb
+          .from("profiles")
+          .select("verify")
+          .eq("id", currentSession.user.id)
+          .single();
+        setIsVerified(Boolean(profile?.verify));
+        setVerifyChecked(true);
+      } else {
+        setIsVerified(false);
+        setVerifyChecked(false);
+      }
     });
 
     return () => {
@@ -61,13 +93,36 @@ export default function Home() {
     };
   }, []);
 
+  useEffect(() => {
+    const sb = supabase;
+    if (!sb || !session) return;
+
+    const loadVerify = async () => {
+      const { data: profile } = await sb
+        .from("profiles")
+        .select("verify")
+        .eq("id", session.user.id)
+        .single();
+
+      setIsVerified(Boolean(profile?.verify));
+      setVerifyChecked(true);
+    };
+
+    loadVerify();
+  }, [session]);
+
   const sendMessage = async () => {
-    const canChat = allowGuest || Boolean(session);
+    const canChat = allowGuest || (Boolean(session) && isVerified);
     if (!canChat) return;
     const text = input.trim();
     if (!text) return;
 
-    const userMsg: Message = { id: nextId.current++, role: "user", content: text };
+    const userMsg: Message = {
+      id: nextId.current++,
+      role: "user",
+      content: text,
+      createdAt: Date.now(),
+    };
     setMessages((prev) => [...prev, userMsg]);
     setInput("");
     setIsTyping(true);
@@ -85,13 +140,30 @@ export default function Home() {
     const reply = aiReplies[Math.floor(Math.random() * aiReplies.length)];
 
     setIsTyping(false);
-    setMessages((prev) => [...prev, { id: nextId.current++, role: "ai", content: reply }]);
+    setMessages((prev) => [
+      ...prev,
+      { id: nextId.current++, role: "ai", content: reply, createdAt: Date.now() },
+    ]);
   };
 
   const handleKey = (e: React.KeyboardEvent) => {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
       sendMessage();
+    }
+  };
+
+  const handleLogout = async () => {
+    setIsLoggingOut(true);
+    try {
+      if (supabase) {
+        await supabase.auth.signOut();
+      }
+    } finally {
+      setSession(null);
+      setIsVerified(false);
+      setVerifyChecked(false);
+      setIsLoggingOut(false);
     }
   };
 
@@ -122,18 +194,38 @@ export default function Home() {
 
         {/* Auth buttons */}
         <div className="nav-actions">
-          <Link
-            href="/login"
-            className="nav-btn nav-link"
-          >
-            Login
-          </Link>
-          <Link
-            href="/signup"
-            className="nav-btn nav-link"
-          >
-            Sign in
-          </Link>
+          {session ? (
+            <button
+              className="nav-btn nav-link nav-button nav-logout"
+              onClick={handleLogout}
+              disabled={isLoggingOut}
+            >
+              {isLoggingOut ? (
+                <span className="loading-dots">
+                  <span className="dot" />
+                  <span className="dot" />
+                  <span className="dot" />
+                </span>
+              ) : (
+                "Logout"
+              )}
+            </button>
+          ) : (
+            <>
+              <Link
+                href="/login"
+                className="nav-btn nav-link"
+              >
+                Login
+              </Link>
+              <Link
+                href="/signup"
+                className="nav-btn nav-link"
+              >
+                Sign in
+              </Link>
+            </>
+          )}
         </div>
       </nav>
 
@@ -146,7 +238,12 @@ export default function Home() {
               {/* Bubble */}
               <div className={`msg-bubble-row ${msg.role === "ai" ? "is-ai" : "is-user"}`}>
                 <div className={`msg-bubble ${msg.role === "ai" ? "bubble-ai" : "bubble-user"}`}>
-                  {msg.content}
+                  <div className="msg-text">{msg.content}</div>
+                </div>
+              </div>
+              <div className={`msg-time-row ${msg.role === "ai" ? "is-ai" : "is-user"}`}>
+                <div className="msg-time" suppressHydrationWarning>
+                  {isClient ? formatTime(msg.createdAt) : ""}
                 </div>
               </div>
 
@@ -171,6 +268,9 @@ export default function Home() {
         {!allowGuest && !session && authReady ? (
           <div className="input-hint">Login to activate AI chat.</div>
         ) : null}
+        {!allowGuest && session && verifyChecked && !isVerified ? (
+          <div className="input-hint">帳號尚未驗證，請等待管理者啟用。</div>
+        ) : null}
         <div className="input-glass input-wrapper">
           <input
             ref={inputRef}
@@ -178,15 +278,17 @@ export default function Home() {
             value={input}
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={handleKey}
-            placeholder={allowGuest || session ? "Type anything ....." : "Login to chat ..."}
-            disabled={!allowGuest && !session}
-            className={`input-field ${allowGuest || session ? "" : "is-disabled"}`}
+            placeholder={
+              allowGuest || (session && isVerified) ? "Type anything ....." : "Login to chat ..."
+            }
+            disabled={!allowGuest && (!session || !isVerified)}
+            className={`input-field ${allowGuest || (session && isVerified) ? "" : "is-disabled"}`}
           />
 
           <button
             onClick={sendMessage}
-            disabled={!allowGuest && !session}
-            className={`send-btn ${allowGuest || session ? "" : "is-disabled"}`}
+            disabled={!allowGuest && (!session || !isVerified)}
+            className={`send-btn ${allowGuest || (session && isVerified) ? "" : "is-disabled"}`}
           >
             <Send size={14} strokeWidth={1.8} />
           </button>

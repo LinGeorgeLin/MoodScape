@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import type { FormEventHandler } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { supabase } from "../lib/supabase/client";
@@ -13,7 +14,7 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const canUseSupabase = Boolean(supabase);
 
-  const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
+  const handleSubmit: FormEventHandler<HTMLFormElement> = async (event) => {
     event.preventDefault();
     if (!supabase) {
       setError("Supabase is not configured yet.");
@@ -22,7 +23,7 @@ export default function LoginPage() {
     setError(null);
     setLoading(true);
 
-    const { error: signInError } = await supabase.auth.signInWithPassword({
+    const { data: signInData, error: signInError } = await supabase.auth.signInWithPassword({
       email,
       password,
     });
@@ -32,6 +33,27 @@ export default function LoginPage() {
     if (signInError) {
       setError(signInError.message);
       return;
+    }
+
+    const userId = signInData.user?.id;
+
+    if (userId) {
+      const { data: profile, error: profileError } = await supabase
+        .from("profiles")
+        .select("verify")
+        .eq("id", userId)
+        .single();
+
+      if (profileError) {
+        setError(profileError.message);
+        return;
+      }
+
+      if (!profile?.verify) {
+        await supabase.auth.signOut();
+        setError("帳號尚未驗證，請等待管理者啟用。");
+        return;
+      }
     }
 
     router.push("/");
@@ -72,7 +94,7 @@ export default function LoginPage() {
               type="email"
               value={email}
               onChange={(event) => setEmail(event.target.value)}
-              placeholder="Email"
+              placeholder=""
               required
             />
           </label>
@@ -84,14 +106,26 @@ export default function LoginPage() {
               type="password"
               value={password}
               onChange={(event) => setPassword(event.target.value)}
-              placeholder="Password"
+              placeholder=""
               required
             />
           </label>
 
-          <button className="auth-btn" type="submit" disabled={loading || !canUseSupabase}>
-            {loading ? "Logging in..." : "Login"}
+          <button className="auth-btn" type="submit" disabled={loading}>
+            {loading ? (
+              <span className="loading-dots">
+                <span className="dot" />
+                <span className="dot" />
+                <span className="dot" />
+              </span>
+            ) : (
+              "Login"
+            )}
           </button>
+
+          {!canUseSupabase ? (
+            <div className="auth-muted auth-error">Supabase 尚未設定。</div>
+          ) : null}
 
           {error ? (
             <div className="auth-muted auth-error">

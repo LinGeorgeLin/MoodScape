@@ -3,7 +3,6 @@
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { supabase } from "../lib/supabase/client";
 
 export default function SignupPage() {
   const router = useRouter();
@@ -13,30 +12,39 @@ export default function SignupPage() {
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
-  const canUseSupabase = Boolean(supabase);
 
   const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!supabase) {
-      setError("Supabase is not configured yet.");
-      return;
-    }
     setError(null);
     setInfo(null);
     setLoading(true);
 
-    const { error: signUpError } = await supabase.auth.signUp({
-      email,
-      password,
-      options: {
-        data: { name },
-      },
-    });
+    try {
+      const response = await fetch("/api/signup", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, email, password }),
+      });
 
-    setLoading(false);
+      const rawText = await response.text();
+      let result: { error?: string } = {};
 
-    if (signUpError) {
-      setError(signUpError.message);
+      if (rawText) {
+        try {
+          result = JSON.parse(rawText) as { error?: string };
+        } catch {
+          result = {};
+        }
+      }
+      setLoading(false);
+
+      if (!response.ok) {
+        setError(result.error ?? rawText ?? "Signup failed.");
+        return;
+      }
+    } catch {
+      setLoading(false);
+      setError("無法連線到伺服器，請稍後再試。");
       return;
     }
 
@@ -79,7 +87,7 @@ export default function SignupPage() {
               type="text"
               value={name}
               onChange={(event) => setName(event.target.value)}
-              placeholder="Name"
+              placeholder=""
               required
             />
           </label>
@@ -91,7 +99,7 @@ export default function SignupPage() {
               type="email"
               value={email}
               onChange={(event) => setEmail(event.target.value)}
-              placeholder="Email"
+              placeholder=""
               required
             />
           </label>
@@ -103,13 +111,21 @@ export default function SignupPage() {
               type="password"
               value={password}
               onChange={(event) => setPassword(event.target.value)}
-              placeholder="Password"
+              placeholder=""
               required
             />
           </label>
 
-          <button className="auth-btn" type="submit" disabled={loading || !canUseSupabase}>
-            {loading ? "Creating..." : "Sign in"}
+          <button className="auth-btn" type="submit" disabled={loading}>
+            {loading ? (
+              <span className="loading-dots">
+                <span className="dot" />
+                <span className="dot" />
+                <span className="dot" />
+              </span>
+            ) : (
+              "Sign in"
+            )}
           </button>
 
           {error ? (
